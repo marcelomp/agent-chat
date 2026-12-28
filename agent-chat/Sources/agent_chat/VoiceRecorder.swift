@@ -2,13 +2,46 @@
 @preconcurrency import AVFAudio
 import CoreGraphics
 import Foundation
+import os
 @preconcurrency import Speech
+#if canImport(UIKit)
+import UIKit
+#endif
 
-public enum VoiceRecorderError: Error, Sendable {
+public enum VoiceRecorderError: LocalizedError, Sendable {
     case microphonePermissionDenied
     case speechPermissionDenied
     case speechRecognizerUnavailable
     case invalidInputFormat
+
+    public var errorDescription: String? {
+        switch self {
+        case .microphonePermissionDenied: "Microphone access is turned off in Settings."
+        case .speechPermissionDenied: "Speech recognition access is turned off in Settings."
+        case .speechRecognizerUnavailable: "Speech recognition isn't available for this language."
+        case .invalidInputFormat: "No microphone is available."
+        }
+    }
+
+    /// Where the user can fix a permission problem; `nil` for other errors.
+    @MainActor
+    var settingsURL: URL? {
+        #if os(macOS)
+        let privacySettings = "x-apple.systempreferences:com.apple.preference.security"
+        return switch self {
+        case .microphonePermissionDenied: URL(string: "\(privacySettings)?Privacy_Microphone")
+        case .speechPermissionDenied: URL(string: "\(privacySettings)?Privacy_SpeechRecognition")
+        case .speechRecognizerUnavailable, .invalidInputFormat: nil
+        }
+        #elseif canImport(UIKit)
+        return switch self {
+        case .microphonePermissionDenied, .speechPermissionDenied: URL(string: UIApplication.openSettingsURLString)
+        case .speechRecognizerUnavailable, .invalidInputFormat: nil
+        }
+        #else
+        return nil
+        #endif
+    }
 }
 
 @MainActor
@@ -17,17 +50,21 @@ public final class VoiceRecorder {
     public let transcriptions: AsyncStream<String>
 
     public private(set) var isRecording = false
+    /// True while permissions and the speech model are being prepared.
+    public private(set) var isStarting = false
+    public var lastErrorMessage: String? { lastError?.localizedDescription }
+    private(set) var lastError: (any Error)?
+
+    private static let logger = Logger(subsystem: "agent-chat", category: "VoiceRecorder")
 
     private let levelsContinuation: AsyncStream<CGFloat>.Continuation
     private let transcriptionsContinuation: AsyncStream<String>.Continuation
     private let locale: Locale
 
     private var audioEngine: AVAudioEngine?
-    private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
-    private var recognitionTask: SFSpeechRecognitionTask?
-    private var latestTranscript = ""
-    private var isStopping = false
-    private var stopContinuation: CheckedContinuation<String, Never>?
+    private var session: (any TranscriptionSession)?
+    // Changes whenever a start is superseded or cancelled.
+    private var startID = 0
 
     public init(locale: Locale = .current) {
         self.locale = locale
@@ -47,26 +84,44 @@ public final class VoiceRecorder {
     }
 
     public func start() async throws {
-        guard !isRecording else { return }
+        guard !isRecording, !isStarting else { return }
+        startID += 1
+        let id = startID
+        isStarting = true
+        lastError = nil
+        defer {
+            if id == startID { isStarting = false }
+        }
 
-        let microphoneGranted = await Self.requestMicrophonePermission()
-        guard microphoneGranted else {
+        do {
+            try await prepareAndStart(id: id)
+        } catch {
+            if id == startID {
+                Self.logger.error("Failed to start: \(String(describing: error), privacy: .public)")
+                tearDown()
+                session?.cancel()
+                session = nil
+                lastError = error
+            } else if !isStarting, !isRecording {
+                // Cancelled mid-start: the audio session may have activated since.
+                tearDown()
+            }
+            throw error
+        }
+    }
+
+    private func prepareAndStart(id: Int) async throws {
+        guard await Self.requestMicrophonePermission() else {
             throw VoiceRecorderError.microphonePermissionDenied
         }
-
-        let speechStatus = await Self.requestSpeechPermission()
-        guard speechStatus == .authorized else {
+        guard await Self.requestSpeechPermission() == .authorized else {
             throw VoiceRecorderError.speechPermissionDenied
         }
-
-        guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else {
-            throw VoiceRecorderError.speechRecognizerUnavailable
-        }
+        try checkCurrent(id)
 
         #if os(iOS)
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.record, mode: .measurement, options: .duckOthers)
-        try session.setActive(true, options: .notifyOthersOnDeactivation)
+        try await Self.activateAudioSession()
+        try checkCurrent(id)
         #endif
 
         let engine = AVAudioEngine()
@@ -76,127 +131,126 @@ public final class VoiceRecorder {
             throw VoiceRecorderError.invalidInputFormat
         }
 
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-
-        latestTranscript = ""
-        isStopping = false
+        let session = try await makeSession(inputFormat: format)
+        guard id == startID else {
+            session.cancel()
+            throw CancellationError()
+        }
+        self.session = session
         audioEngine = engine
-        recognitionRequest = request
 
-        let task = recognizer.recognitionTask(with: request) { [weak self] result, error in
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                if let result {
-                    let formatted = result.bestTranscription.formattedString
-                    self.latestTranscript = formatted
-                    if result.isFinal {
-                        self.transcriptionsContinuation.yield(formatted)
-                        self.resumeStopIfNeeded(with: formatted)
-                    }
-                }
-                if error != nil {
-                    self.resumeStopIfNeeded(with: self.latestTranscript)
-                }
-            }
-        }
-        recognitionTask = task
-
-        let levelsCont = levelsContinuation
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            request.append(buffer)
-            let normalized = Self.normalizedLevel(from: buffer)
-            levelsCont.yield(normalized)
-        }
-
+        Self.installAudioTap(
+            on: inputNode,
+            format: format,
+            appendBuffer: session.appendBuffer,
+            levelsContinuation: levelsContinuation
+        )
         engine.prepare()
-        do {
-            try engine.start()
-        } catch {
-            cleanupAudioPipeline()
-            task.cancel()
-            recognitionTask = nil
-            throw error
-        }
+        try engine.start()
 
         isRecording = true
+        Self.logger.info("Recording started (\(String(describing: type(of: session)), privacy: .public), locale: \(self.locale.identifier, privacy: .public), sampleRate: \(format.sampleRate))")
     }
 
+    private func checkCurrent(_ id: Int) throws {
+        guard id == startID else { throw CancellationError() }
+    }
+
+    private func makeSession(inputFormat: AVAudioFormat) async throws -> any TranscriptionSession {
+        if #available(iOS 26, macOS 26, visionOS 26, *),
+           let session = try await AnalyzerTranscriptionSession.make(locale: locale, inputFormat: inputFormat) {
+            return session
+        }
+        guard let session = RecognizerTranscriptionSession(locale: locale) else {
+            throw VoiceRecorderError.speechRecognizerUnavailable
+        }
+        return session
+    }
+
+    /// Stops recording and returns everything that was said.
     @discardableResult
     public func stop() async -> String {
-        guard isRecording, !isStopping else {
-            return latestTranscript
+        guard isRecording, let session else {
+            if isStarting { cancel() }
+            return ""
         }
-        isStopping = true
         isRecording = false
+        self.session = nil
+        // Stop capturing first so no buffer arrives after the audio is ended.
+        tearDown()
 
-        let request = recognitionRequest
-        cleanupAudioPipeline()
-        levelsContinuation.yield(0)
-        request?.endAudio()
-
-        guard recognitionTask != nil else {
-            let finalText = latestTranscript
-            transcriptionsContinuation.yield(finalText)
-            isStopping = false
-            return finalText
+        do {
+            let text = try await session.finish()
+            Self.logger.info("Recording stopped (\(text.count) characters)")
+            transcriptionsContinuation.yield(text)
+            return text
+        } catch {
+            Self.logger.error("Transcription failed: \(String(describing: error), privacy: .public)")
+            lastError = error
+            return ""
         }
-
-        let finalText = await withCheckedContinuation { continuation in
-            stopContinuation = continuation
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(1.5))
-                guard let self, self.stopContinuation != nil else { return }
-                self.transcriptionsContinuation.yield(self.latestTranscript)
-                self.resumeStopIfNeeded(with: self.latestTranscript)
-            }
-        }
-
-        recognitionTask?.cancel()
-        recognitionTask = nil
-        isStopping = false
-        return finalText
     }
 
     public func cancel() {
+        startID += 1
+        isStarting = false
         isRecording = false
-        isStopping = false
-        cleanupAudioPipeline()
-        recognitionTask?.cancel()
-        recognitionTask = nil
-        latestTranscript = ""
-        levelsContinuation.yield(0)
-        resumeStopIfNeeded(with: "")
+        tearDown()
+        session?.cancel()
+        session = nil
     }
 
-    private func cleanupAudioPipeline() {
+    private func tearDown() {
         if let engine = audioEngine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
         }
         audioEngine = nil
-        recognitionRequest = nil
+        levelsContinuation.yield(0)
 
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        Self.deactivateAudioSession()
         #endif
-    }
-
-    private func resumeStopIfNeeded(with text: String) {
-        guard let continuation = stopContinuation else { return }
-        stopContinuation = nil
-        continuation.resume(returning: text)
     }
 
     private static func requestMicrophonePermission() async -> Bool {
         await AVAudioApplication.requestRecordPermission()
     }
 
-    private static func requestSpeechPermission() async -> SFSpeechRecognizerAuthorizationStatus {
+    private nonisolated static func requestSpeechPermission() async -> SFSpeechRecognizerAuthorizationStatus {
         await withCheckedContinuation { continuation in
             SFSpeechRecognizer.requestAuthorization { status in
                 continuation.resume(returning: status)
             }
+        }
+    }
+
+    #if os(iOS)
+    private nonisolated static func activateAudioSession() async throws {
+        try await Task.detached(priority: .userInitiated) {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.record, mode: .measurement, options: .duckOthers)
+            try session.setActive(true, options: .notifyOthersOnDeactivation)
+        }.value
+    }
+
+    private nonisolated static func deactivateAudioSession() {
+        Task.detached(priority: .utility) {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+    #endif
+
+    private nonisolated static func installAudioTap(
+        on inputNode: AVAudioInputNode,
+        format: AVAudioFormat,
+        appendBuffer: @escaping @Sendable (AVAudioPCMBuffer) -> Void,
+        levelsContinuation: AsyncStream<CGFloat>.Continuation
+    ) {
+        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            appendBuffer(buffer)
+            let normalized = normalizedLevel(from: buffer)
+            levelsContinuation.yield(normalized)
         }
     }
 

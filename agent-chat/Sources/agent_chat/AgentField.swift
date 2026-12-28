@@ -4,24 +4,34 @@ public struct AgentField: View {
     @Binding public var text: String
     public var placeholder: String
     public var audioLevel: CGFloat
+    public var isRecordingEnabled: Bool
+    /// Keeps the send button in place, disabled, until the transcript arrives.
+    public var isTranscribing: Bool
     public var onMicrophoneTap: (() -> Void)?
     public var onCancelRecording: (() -> Void)?
     public var onSendRecording: (() -> Void)?
     public var onSubmit: ((String) -> Void)?
 
-    @State private var isRecording = false
-    @State private var isExpanded = false
+    @State private var state = AgentFieldState()
 
-    private let recordingSpring = Animation.spring(duration: 0.5, bounce: 0.55)
+    private let recordingSpring = Animation.spring(duration: 0.3, bounce: 0.4)
 
-    private var showsTopInput: Bool {
-        isExpanded || (isRecording && !text.isEmpty)
+    private var layout: AgentFieldState.Layout {
+        state.layout(
+            for: .init(
+                text: text,
+                isRecordingEnabled: isRecordingEnabled,
+                isTranscribing: isTranscribing
+            )
+        )
     }
 
     public init(
         text: Binding<String>,
         placeholder: String = "Ask anything...",
         audioLevel: CGFloat = 0,
+        isRecordingEnabled: Bool = true,
+        isTranscribing: Bool = false,
         onMicrophoneTap: (() -> Void)? = nil,
         onCancelRecording: (() -> Void)? = nil,
         onSendRecording: (() -> Void)? = nil,
@@ -30,6 +40,8 @@ public struct AgentField: View {
         self._text = text
         self.placeholder = placeholder
         self.audioLevel = audioLevel
+        self.isRecordingEnabled = isRecordingEnabled
+        self.isTranscribing = isTranscribing
         self.onMicrophoneTap = onMicrophoneTap
         self.onCancelRecording = onCancelRecording
         self.onSendRecording = onSendRecording
@@ -37,20 +49,24 @@ public struct AgentField: View {
     }
 
     public var body: some View {
+        let layout = layout
+
         VStack(alignment: .trailing, spacing: 8) {
-            if showsTopInput {
+            if layout.inputPlacement == .stacked {
                 inputField
-                    .padding(.leading, isRecording ? 10 : 0)
+                    .padding(.leading, layout.isRecording ? 10 : 0)
+                    // With the scroll bar gutter and container padding, matches the 20pt leading inset.
+                    .padding(.trailing, 10 - AgentTextInput.scrollBarGutter)
                     .transition(.opacity)
             }
 
             // Single persistent HStack preserves microphoneButton identity so it
             // smoothly slides left and morphs into the stop button when pushed by send.
             HStack(alignment: .bottom, spacing: 8) {
-                if isRecording {
+                if layout.isRecording {
                     AgentCancelRecordingButton {
                         withAnimation(recordingSpring) {
-                            isRecording = false
+                            state.cancelRecording()
                         }
                         onCancelRecording?()
                     }
@@ -63,7 +79,7 @@ public struct AgentField: View {
                     RecordingLineView(audioLevel: audioLevel)
                         .frame(height: 32)
                         .transition(.opacity)
-                } else if !showsTopInput {
+                } else if layout.inputPlacement == .inline {
                     inputField
                         .frame(minHeight: 32)
                         .transition(.opacity)
@@ -71,15 +87,20 @@ public struct AgentField: View {
                     Spacer(minLength: 0)
                 }
 
-                microphoneButton
-
-                if isRecording {
-                    AgentSendRecordingButton {
+                if layout.showsMicrophone {
+                    AgentMicrophoneButton(isRecording: layout.isRecording) {
                         withAnimation(recordingSpring) {
-                            isRecording = false
+                            state.toggleRecording()
                         }
-                        onSendRecording?()
+                        onMicrophoneTap?()
                     }
+                }
+
+                if layout.sendButton != .hidden {
+                    AgentSendRecordingButton(
+                        isEnabled: layout.sendButton == .enabled,
+                        action: send
+                    )
                     .transition(
                         .move(edge: .trailing)
                         .combined(with: .scale(scale: 0.6))
@@ -88,20 +109,30 @@ public struct AgentField: View {
                 }
             }
         }
-        .padding(.top, showsTopInput ? 14 : 10)
+        .padding(.top, layout.inputPlacement == .stacked ? 14 : 10)
         .padding(.bottom, 10)
-        .padding(.leading, isRecording ? 10 : 20)
+        .padding(.leading, layout.isRecording ? 10 : 20)
         .padding(.trailing, 10)
         .frame(minHeight: 52)
         .clipped()
-        .animation(recordingSpring, value: isRecording)
-        .animation(.spring(duration: 0.3, bounce: 0.15), value: isExpanded)
+        .animation(recordingSpring, value: layout.isRecording)
+        .animation(recordingSpring, value: layout.sendButton)
+        .animation(.spring(duration: 0.3, bounce: 0.15), value: state.isExpanded)
         .onChange(of: text) { _, newValue in
-            if newValue.isEmpty, isExpanded {
-                isExpanded = false
-            }
+            state.textChanged(to: newValue)
+        }
+        .onChange(of: isRecordingEnabled) { _, enabled in
+            state.recordingEnabledChanged(to: enabled)
         }
         .modifier(LiquidGlassCapsuleModifier())
+    }
+
+    private func send() {
+        let action = withAnimation(recordingSpring) { state.send() }
+        switch action {
+        case .submitText: onSubmit?(text)
+        case .sendRecording: onSendRecording?()
+        }
     }
 
     private var inputField: some View {
@@ -113,21 +144,7 @@ public struct AgentField: View {
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
         } action: { newHeight in
-            // Hysteresis avoids flicker when moving the mic below widens the text field.
-            if !isExpanded && newHeight > 54 {
-                isExpanded = true
-            } else if isExpanded && newHeight < 42 {
-                isExpanded = false
-            }
-        }
-    }
-
-    private var microphoneButton: some View {
-        AgentMicrophoneButton(isRecording: isRecording) {
-            withAnimation(recordingSpring) {
-                isRecording.toggle()
-            }
-            onMicrophoneTap?()
+            state.inputHeightChanged(to: newHeight)
         }
     }
 }
@@ -159,17 +176,46 @@ private struct AgentCancelRecordingButton: View {
 }
 
 private struct AgentTextInput: View {
+    static let scrollBarGutter: CGFloat = 8
+    private static let fieldID = "field"
+
     @Binding var text: String
     let placeholder: String
     let onSubmit: () -> Void
 
     var body: some View {
-        TextField(placeholder, text: $text, axis: .vertical)
+        // TextField can't show a scroll bar for its own scrolling, so a hidden copy
+        // sets the 1-5 line height and the real field scrolls inside a ScrollView.
+        field($text)
+            .lineLimit(1...5)
+            .disabled(true)
+            .hidden()
+            .accessibilityHidden(true)
+            .overlay {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        field($text)
+                            .submitLabel(.send)
+                            .onSubmit(onSubmit)
+                            .id(Self.fieldID)
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicatorsFlash(trigger: text)
+                    .onChange(of: text) { oldText, newText in
+                        // Only for text added at the end, so editing in the middle doesn't jump.
+                        guard newText.count > oldText.count, newText.hasPrefix(oldText) else { return }
+                        proxy.scrollTo(Self.fieldID, anchor: .bottom)
+                    }
+                }
+            }
+    }
+
+    private func field(_ text: Binding<String>) -> some View {
+        TextField(placeholder, text: text, axis: .vertical)
             .textFieldStyle(.plain)
             .font(.body)
-            .lineLimit(1...4)
-            .submitLabel(.send)
-            .onSubmit(onSubmit)
+            .padding(.trailing, Self.scrollBarGutter)
     }
 }
 
@@ -180,22 +226,28 @@ private struct AgentMicrophoneButton: View {
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: isRecording ? "stop.fill" : "mic.fill")
-                .font(isRecording ? .subheadline.weight(.medium) : .body.weight(.medium))
-                .foregroundStyle(
-                    isRecording
-                        ? AnyShapeStyle(colorScheme == .dark ? Color(white: 0.85) : Color(white: 0.25))
-                        : AnyShapeStyle(.secondary)
-                )
-                .contentTransition(.symbolEffect(.replace))
-                .frame(width: 32, height: 32)
-                .background(
-                    isRecording
-                        ? (colorScheme == .dark ? Color.white.opacity(0.18) : Color.gray.opacity(0.28))
-                        : .clear,
-                    in: .circle
-                )
-                .contentShape(.circle)
+            ZStack {
+                Image(systemName: "mic.fill")
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .opacity(isRecording ? 0 : 1)
+                    .scaleEffect(isRecording ? 0.5 : 1)
+
+                Image(systemName: "stop.fill")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(colorScheme == .dark ? Color(white: 0.85) : Color(white: 0.25))
+                    .opacity(isRecording ? 1 : 0)
+                    .scaleEffect(isRecording ? 1 : 0.5)
+            }
+            .frame(width: 32, height: 32)
+            .background(
+                isRecording
+                    ? (colorScheme == .dark ? Color.white.opacity(0.18) : Color.gray.opacity(0.28))
+                    : .clear,
+                in: .circle
+            )
+            .contentShape(.circle)
+            .geometryGroup()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(
@@ -208,22 +260,33 @@ private struct AgentMicrophoneButton: View {
 }
 
 private struct AgentSendRecordingButton: View {
+    var isEnabled: Bool = true
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "arrow.up")
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(
+                    isEnabled
+                        ? AnyShapeStyle(.white)
+                        : AnyShapeStyle(.secondary)
+                )
                 .frame(width: 32, height: 32)
-                .background(Color.accentColor, in: .circle)
+                .background(
+                    isEnabled
+                        ? AnyShapeStyle(Color.accentColor)
+                        : AnyShapeStyle(Color.gray.opacity(0.28)),
+                    in: .circle
+                )
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
+        .disabled(!isEnabled)
         .accessibilityLabel(
             Text(
-                "Send recording",
-                comment: "Accessibility label for the button that sends the recorded voice message."
+                "Send",
+                comment: "Accessibility label for the button that sends the message or recorded voice message."
             )
         )
     }

@@ -12,12 +12,8 @@ private struct ChatMessage: Identifiable {
     let id = UUID()
     let text: String
     let isUser: Bool
-}
 
-struct ContentView: View {
-    @State private var text = ""
-    @FocusState private var isInputFocused: Bool
-    @State private var messages: [ChatMessage] = [
+    static let samples: [ChatMessage] = [
         ChatMessage(text: "Hey! How can I help you today?", isUser: false),
         ChatMessage(text: "Can you show me how Liquid Glass looks behind a chat?", isUser: true),
         ChatMessage(text: "Sure — scroll this conversation to see the glass field refract the bubbles and gradient underneath.", isUser: false),
@@ -44,6 +40,45 @@ struct ContentView: View {
         ChatMessage(text: "This makes testing the scroll refraction really easy!", isUser: true),
         ChatMessage(text: "Glad to help. Try sending a message or recording one next!", isUser: false),
     ]
+}
+
+struct ContentView: View {
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                ChatBackgroundView()
+
+                VStack(spacing: 16) {
+                    NavigationLink {
+                        LayoutDemoView()
+                    } label: {
+                        Label("Layout Only (Simulator)", systemImage: "waveform")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderedProminent)
+
+                    NavigationLink {
+                        VoiceDemoView()
+                    } label: {
+                        Label("Full Voice Recording", systemImage: "mic.fill")
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.bordered)
+                }
+                .padding(.horizontal, 32)
+            }
+            .navigationTitle("Agent Chat Demo")
+        }
+    }
+}
+
+private struct LayoutDemoView: View {
+    @State private var text = ""
+    @State private var isRecordingEnabled = true
+    @FocusState private var isInputFocused: Bool
+    @State private var messages = ChatMessage.samples
 
     var body: some View {
         ZStack {
@@ -53,9 +88,13 @@ struct ContentView: View {
                 .onTapGesture {
                     isInputFocused = false
                 }
+                .safeAreaInset(edge: .top) {
+                    RecordingModeToggle(isRecordingEnabled: $isRecordingEnabled)
+                }
                 .safeAreaInset(edge: .bottom) {
                     ChatInputBar(
                         text: $text,
+                        isRecordingEnabled: isRecordingEnabled,
                         isInputFocused: $isInputFocused,
                         onSendRecording: {
                             messages.append(ChatMessage(text: "Voice message sent", isUser: true))
@@ -64,6 +103,7 @@ struct ContentView: View {
                     )
                 }
         }
+        .navigationTitle("Layout Only")
     }
 
     private func submitMessage(_ submitted: String) {
@@ -71,6 +111,35 @@ struct ContentView: View {
         guard !trimmed.isEmpty else { return }
         messages.append(ChatMessage(text: trimmed, isUser: true))
         text = ""
+    }
+}
+
+private struct VoiceDemoView: View {
+    @State private var isRecordingEnabled = true
+    @FocusState private var isInputFocused: Bool
+    @State private var messages: [ChatMessage] = []
+
+    var body: some View {
+        ZStack {
+            ChatBackgroundView()
+
+            ChatMessageList(messages: messages)
+                .onTapGesture {
+                    isInputFocused = false
+                }
+                .safeAreaInset(edge: .top) {
+                    RecordingModeToggle(isRecordingEnabled: $isRecordingEnabled)
+                }
+                .safeAreaInset(edge: .bottom) {
+                    AgentChatField(isRecordingEnabled: isRecordingEnabled) { message in
+                        messages.append(ChatMessage(text: message, isUser: true))
+                    }
+                    .focused($isInputFocused)
+                    .padding(.horizontal)
+                    .padding(.bottom, 12)
+                }
+        }
+        .navigationTitle("Voice Recording")
     }
 }
 
@@ -98,8 +167,9 @@ private struct ChatMessageList: View {
             .padding(.horizontal)
             .padding(.top, 16)
             .padding(.bottom, 12)
-            .contentShape(.rect)
         }
+        // Keeps the whole area tappable when there are few or no messages.
+        .contentShape(.rect)
     }
 }
 
@@ -128,8 +198,26 @@ private struct ChatBubbleRow: View {
     }
 }
 
+private struct RecordingModeToggle: View {
+    @Binding var isRecordingEnabled: Bool
+
+    var body: some View {
+        Toggle("Recording", isOn: $isRecordingEnabled)
+            .font(.subheadline.weight(.medium))
+            .toggleStyle(.switch)
+            .fixedSize()
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(.regularMaterial, in: .capsule)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.horizontal)
+            .padding(.top, 8)
+    }
+}
+
 private struct ChatInputBar: View {
     @Binding var text: String
+    let isRecordingEnabled: Bool
     var isInputFocused: FocusState<Bool>.Binding
     let onSendRecording: () -> Void
     let onSubmit: (String) -> Void
@@ -142,6 +230,7 @@ private struct ChatInputBar: View {
             text: $text,
             placeholder: "Ask anything...",
             audioLevel: audioSimulator.level,
+            isRecordingEnabled: isRecordingEnabled,
             onMicrophoneTap: {
                 isSimulating.toggle()
             },
