@@ -1,0 +1,169 @@
+//
+//  ContentView.swift
+//  Demo
+//
+//  Created by Marcelo Mendes Pereira on 12/28/26.
+//
+
+import SwiftUI
+import agent_chat
+
+private struct ChatMessage: Identifiable {
+    let id = UUID()
+    let text: String
+    let isUser: Bool
+}
+
+struct ContentView: View {
+    @State private var text = ""
+    @FocusState private var isInputFocused: Bool
+    @State private var messages: [ChatMessage] = [
+        ChatMessage(text: "Hey! How can I help you today?", isUser: false),
+        ChatMessage(text: "Can you show me how Liquid Glass looks behind a chat?", isUser: true),
+        ChatMessage(text: "Sure — scroll this conversation to see the glass field refract the bubbles and gradient underneath.", isUser: false),
+        ChatMessage(text: "Looks super clean! What happens when I tap the mic?", isUser: true),
+        ChatMessage(text: "It switches to a stop button, animates a recording line sliding right-to-left, and reveals a send button.", isUser: false),
+        ChatMessage(text: "Can I type messages too?", isUser: true),
+        ChatMessage(text: "Yes, press return to send a message right into this list.", isUser: false),
+        ChatMessage(text: "Adding a few more messages so the list scrolls nicely behind the input bar.", isUser: true),
+        ChatMessage(text: "Notice how the gradient blends softly through the translucent bubbles and capsule.", isUser: false),
+        ChatMessage(text: "How does it behave on macOS?", isUser: true),
+        ChatMessage(text: "It uses the exact same pure SwiftUI view on iOS, macOS, and visionOS.", isUser: false),
+        ChatMessage(text: "What about older OS versions without Liquid Glass?", isUser: true),
+        ChatMessage(text: "It gracefully falls back to a thinMaterial capsule with a subtle hairline border.", isUser: false),
+        ChatMessage(text: "Are the layout pieces separated for performance?", isUser: true),
+        ChatMessage(text: "Yes — each region is its own View struct with narrow inputs so SwiftUI skips unchanged subviews.", isUser: false),
+        ChatMessage(text: "Does the waveform respect RTL?", isUser: true),
+        ChatMessage(text: "It animates continuously right-to-left inside a clipped Canvas using TimelineView.", isUser: false),
+        ChatMessage(text: "Great! What happens when I tap send while recording?", isUser: true),
+        ChatMessage(text: "It stops recording, restores the text field, and appends a voice message bubble.", isUser: false),
+        ChatMessage(text: "Nice! Is the Demo app using Swift Testing?", isUser: true),
+        ChatMessage(text: "Yes, both the Demo app targets and the agent-chat Swift package use Swift Testing.", isUser: false),
+        ChatMessage(text: "Can I keep scrolling further down?", isUser: true),
+        ChatMessage(text: "Almost at the bottom now — keep scrolling to watch the bubbles pass behind the glass bar.", isUser: false),
+        ChatMessage(text: "This makes testing the scroll refraction really easy!", isUser: true),
+        ChatMessage(text: "Glad to help. Try sending a message or recording one next!", isUser: false),
+    ]
+
+    var body: some View {
+        ZStack {
+            ChatBackgroundView()
+
+            ChatMessageList(messages: messages)
+                .onTapGesture {
+                    isInputFocused = false
+                }
+                .safeAreaInset(edge: .bottom) {
+                    ChatInputBar(
+                        text: $text,
+                        isInputFocused: $isInputFocused,
+                        onSendRecording: {
+                            messages.append(ChatMessage(text: "Voice message sent", isUser: true))
+                        },
+                        onSubmit: submitMessage
+                    )
+                }
+        }
+    }
+
+    private func submitMessage(_ submitted: String) {
+        let trimmed = submitted.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        messages.append(ChatMessage(text: trimmed, isUser: true))
+        text = ""
+    }
+}
+
+private struct ChatBackgroundView: View {
+    var body: some View {
+        LinearGradient(
+            colors: [.blue.opacity(0.25), .purple.opacity(0.2), .cyan.opacity(0.2)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        .ignoresSafeArea()
+    }
+}
+
+private struct ChatMessageList: View {
+    let messages: [ChatMessage]
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(spacing: 12) {
+                ForEach(messages) { message in
+                    ChatBubbleRow(text: message.text, isUser: message.isUser)
+                }
+            }
+            .padding(.horizontal)
+            .padding(.top, 16)
+            .padding(.bottom, 12)
+            .contentShape(.rect)
+        }
+    }
+}
+
+private struct ChatBubbleRow: View {
+    let text: String
+    let isUser: Bool
+
+    var body: some View {
+        HStack {
+            if isUser { Spacer(minLength: 48) }
+
+            Text(text)
+                .font(.body)
+                .foregroundStyle(isUser ? .white : .primary)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(
+                    isUser
+                        ? AnyShapeStyle(Color.accentColor)
+                        : AnyShapeStyle(.regularMaterial),
+                    in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+                )
+
+            if !isUser { Spacer(minLength: 48) }
+        }
+    }
+}
+
+private struct ChatInputBar: View {
+    @Binding var text: String
+    var isInputFocused: FocusState<Bool>.Binding
+    let onSendRecording: () -> Void
+    let onSubmit: (String) -> Void
+
+    @State private var audioSimulator = AudioLevelSimulator()
+    @State private var isSimulating = false
+
+    var body: some View {
+        AgentField(
+            text: $text,
+            placeholder: "Ask anything...",
+            audioLevel: audioSimulator.level,
+            onMicrophoneTap: {
+                isSimulating.toggle()
+            },
+            onCancelRecording: {
+                isSimulating = false
+            },
+            onSendRecording: {
+                isSimulating = false
+                onSendRecording()
+            },
+            onSubmit: onSubmit
+        )
+        .focused(isInputFocused)
+        .padding(.horizontal)
+        .padding(.bottom, 12)
+        .task(id: isSimulating) {
+            guard isSimulating else { return }
+            await audioSimulator.run()
+        }
+    }
+}
+
+#Preview {
+    ContentView()
+}
