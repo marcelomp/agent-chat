@@ -118,19 +118,9 @@ For finer control, use `VoiceRecorder` directly: observe `recorder.levels` and `
 
 ## Demo app
 
-<table>
-  <tr>
-    <td align="center"><img src="docs/media/demo-recording-ios.gif" width="280" alt="Recording animation on iOS"/><br/><sub>iOS — recording animation</sub></td>
-    <td align="center"><img src="docs/media/demo-recording-macos.gif" width="280" alt="Recording animation on macOS"/><br/><sub>macOS — recording animation</sub></td>
-  </tr>
-</table>
-
-<p>
-  <img src="docs/media/demo-layout-idle-ios.jpg" width="200" alt="iOS layout idle"/>
-  <img src="docs/media/demo-layout-recording-ios.jpg" width="200" alt="iOS layout recording"/>
-  <img src="docs/media/demo-layout-idle-macos.jpg" width="200" alt="macOS layout idle"/>
-  <img src="docs/media/demo-layout-recording-macos.jpg" width="200" alt="macOS layout recording"/>
-</p>
+| iOS — recording animation | macOS — recording animation |
+| :---: | :---: |
+| ![Recording animation on iOS](docs/media/demo-recording-ios.gif) | ![Recording animation on macOS](docs/media/demo-recording-macos.gif) |
 
 `Demo/` is a multiplatform SwiftUI app with a menu and two screens:
 
