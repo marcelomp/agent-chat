@@ -11,6 +11,7 @@ final class AgentFieldState {
         var text = ""
         var isRecordingEnabled = true
         var isTranscribing = false
+        var isSubmitEnabled = true
     }
 
     enum SendButton {
@@ -43,9 +44,9 @@ final class AgentFieldState {
         let isRecording = isRecording && input.isRecordingEnabled
         let hasText = !input.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
-        let sendButton: SendButton = if isRecording || (hasText && !input.isTranscribing) {
+        let sendButton: SendButton = if isRecording || (hasText && !input.isTranscribing && input.isSubmitEnabled) {
             .enabled
-        } else if !input.isRecordingEnabled || input.isTranscribing {
+        } else if !input.isRecordingEnabled || input.isTranscribing || (hasText && !input.isSubmitEnabled) {
             .disabled
         } else {
             .hidden
@@ -97,5 +98,11 @@ final class AgentFieldState {
 
     func recordingEnabledChanged(to isEnabled: Bool) {
         if !isEnabled, isRecording { isRecording = false }
+    }
+
+    func recordingChanged(to isRecording: Bool) {
+        if self.isRecording != isRecording {
+            self.isRecording = isRecording
+        }
     }
 }

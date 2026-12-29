@@ -27,12 +27,17 @@ final class AnalyzerTranscriptionSession: TranscriptionSession {
     private let input: AnalyzerInputFeed
     private let analyzer: SpeechAnalyzer
     private let transcriber: SpeechTranscriber
+    private let onTranscript: @MainActor (String) -> Void
     private var resultsTask: Task<Void, any Error>?
     private var transcript = ""
 
     /// Returns `nil` when this device or locale isn't supported.
     /// Downloads the language model first if it isn't installed.
-    static func make(locale: Locale, inputFormat: AVAudioFormat) async throws -> AnalyzerTranscriptionSession? {
+    static func make(
+        locale: Locale,
+        inputFormat: AVAudioFormat,
+        onTranscript: @escaping @MainActor (String) -> Void = { _ in }
+    ) async throws -> AnalyzerTranscriptionSession? {
         guard SpeechTranscriber.isAvailable,
               let supportedLocale = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
         else { return nil }
@@ -51,15 +56,21 @@ final class AnalyzerTranscriptionSession: TranscriptionSession {
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
         let session = AnalyzerTranscriptionSession(
             input: AnalyzerInputFeed(converter: converter, format: analyzerFormat, continuation: continuation),
-            transcriber: transcriber
+            transcriber: transcriber,
+            onTranscript: onTranscript
         )
         try await session.start(stream)
         return session
     }
 
-    private init(input: AnalyzerInputFeed, transcriber: SpeechTranscriber) {
+    private init(
+        input: AnalyzerInputFeed,
+        transcriber: SpeechTranscriber,
+        onTranscript: @escaping @MainActor (String) -> Void
+    ) {
         self.input = input
         self.transcriber = transcriber
+        self.onTranscript = onTranscript
         self.analyzer = SpeechAnalyzer(modules: [transcriber])
         self.appendBuffer = { input.append($0) }
     }
@@ -69,11 +80,16 @@ final class AnalyzerTranscriptionSession: TranscriptionSession {
             var finalized = ""
             for try await result in transcriber.results {
                 let text = String(result.text.characters)
+                let current: String
                 if result.isFinal {
                     finalized += text
-                    self?.transcript = finalized
+                    current = finalized
                 } else {
-                    self?.transcript = finalized + text
+                    current = finalized + text
+                }
+                self?.transcript = current
+                if !current.isEmpty {
+                    self?.onTranscript(current)
                 }
             }
         }
@@ -169,19 +185,21 @@ final class RecognizerTranscriptionSession: TranscriptionSession {
 
     private let recognizer: SFSpeechRecognizer
     private let request: SFSpeechAudioBufferRecognitionRequest
+    private let onTranscript: @MainActor (String) -> Void
     private var task: SFSpeechRecognitionTask?
     private var transcript = ""
     private var failure: (any Error)?
     private var isComplete = false
     private var completion: CheckedContinuation<Void, Never>?
 
-    init?(locale: Locale) {
+    init?(locale: Locale, onTranscript: @escaping @MainActor (String) -> Void = { _ in }) {
         guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.isAvailable else { return nil }
         let request = SFSpeechAudioBufferRecognitionRequest()
         request.shouldReportPartialResults = true
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         self.recognizer = recognizer
         self.request = request
+        self.onTranscript = onTranscript
         self.appendBuffer = { request.append($0) }
 
         task = Self.makeTask(recognizer: recognizer, request: request) { [weak self] text, isFinal, error in
@@ -213,7 +231,10 @@ final class RecognizerTranscriptionSession: TranscriptionSession {
 
     private func handle(text: String?, isFinal: Bool, error: (any Error)?) {
         guard !isComplete else { return }
-        if let text, !text.isEmpty { transcript = text }
+        if let text, !text.isEmpty {
+            transcript = text
+            onTranscript(text)
+        }
         if let error {
             let nsError = error as NSError
             Self.logger.error("Recognition error: \(nsError.domain, privacy: .public) \(nsError.code)")

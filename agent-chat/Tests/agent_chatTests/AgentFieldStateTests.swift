@@ -150,4 +150,23 @@ struct AgentFieldStateTests {
         state.textChanged(to: "")
         #expect(!state.isExpanded)
     }
+
+    @Test("Disabled submit keeps send button disabled unless recording")
+    func submitDisabled() {
+        let state = State()
+        let input = State.Input(text: "Hi", isSubmitEnabled: false)
+        #expect(state.layout(for: input).sendButton == .disabled)
+
+        state.recordingChanged(to: true)
+        #expect(state.layout(for: input).sendButton == .enabled)
+    }
+
+    @Test("External recording state updates sync cleanly")
+    func externalRecordingSync() {
+        let state = State()
+        state.recordingChanged(to: true)
+        #expect(state.isRecording)
+        state.recordingChanged(to: false)
+        #expect(!state.isRecording)
+    }
 }

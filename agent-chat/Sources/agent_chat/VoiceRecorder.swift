@@ -25,7 +25,7 @@ public enum VoiceRecorderError: LocalizedError, Sendable {
 
     /// Where the user can fix a permission problem; `nil` for other errors.
     @MainActor
-    var settingsURL: URL? {
+    public var settingsURL: URL? {
         #if os(macOS)
         let privacySettings = "x-apple.systempreferences:com.apple.preference.security"
         return switch self {
@@ -157,11 +157,18 @@ public final class VoiceRecorder {
     }
 
     private func makeSession(inputFormat: AVAudioFormat) async throws -> any TranscriptionSession {
+        let onTranscript: @MainActor (String) -> Void = { [transcriptionsContinuation] text in
+            transcriptionsContinuation.yield(text)
+        }
         if #available(iOS 26, macOS 26, visionOS 26, *),
-           let session = try await AnalyzerTranscriptionSession.make(locale: locale, inputFormat: inputFormat) {
+           let session = try await AnalyzerTranscriptionSession.make(
+               locale: locale,
+               inputFormat: inputFormat,
+               onTranscript: onTranscript
+           ) {
             return session
         }
-        guard let session = RecognizerTranscriptionSession(locale: locale) else {
+        guard let session = RecognizerTranscriptionSession(locale: locale, onTranscript: onTranscript) else {
             throw VoiceRecorderError.speechRecognizerUnavailable
         }
         return session

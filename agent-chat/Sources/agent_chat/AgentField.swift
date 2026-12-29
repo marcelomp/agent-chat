@@ -5,8 +5,12 @@ public struct AgentField: View {
     public var placeholder: String
     public var audioLevel: CGFloat
     public var isRecordingEnabled: Bool
+    /// External recording state for parents that own audio lifecycle (e.g. async permissions or silence timers).
+    public var isRecording: Bool?
     /// Keeps the send button in place, disabled, until the transcript arrives.
     public var isTranscribing: Bool
+    /// Controls whether non-recording text submission is enabled.
+    public var isSubmitEnabled: Bool
     public var onMicrophoneTap: (() -> Void)?
     public var onCancelRecording: (() -> Void)?
     public var onSendRecording: (() -> Void)?
@@ -21,7 +25,8 @@ public struct AgentField: View {
             for: .init(
                 text: text,
                 isRecordingEnabled: isRecordingEnabled,
-                isTranscribing: isTranscribing
+                isTranscribing: isTranscribing,
+                isSubmitEnabled: isSubmitEnabled
             )
         )
     }
@@ -31,7 +36,9 @@ public struct AgentField: View {
         placeholder: String = "Ask anything...",
         audioLevel: CGFloat = 0,
         isRecordingEnabled: Bool = true,
+        isRecording: Bool? = nil,
         isTranscribing: Bool = false,
+        isSubmitEnabled: Bool = true,
         onMicrophoneTap: (() -> Void)? = nil,
         onCancelRecording: (() -> Void)? = nil,
         onSendRecording: (() -> Void)? = nil,
@@ -41,7 +48,9 @@ public struct AgentField: View {
         self.placeholder = placeholder
         self.audioLevel = audioLevel
         self.isRecordingEnabled = isRecordingEnabled
+        self.isRecording = isRecording
         self.isTranscribing = isTranscribing
+        self.isSubmitEnabled = isSubmitEnabled
         self.onMicrophoneTap = onMicrophoneTap
         self.onCancelRecording = onCancelRecording
         self.onSendRecording = onSendRecording
@@ -65,8 +74,10 @@ public struct AgentField: View {
             HStack(alignment: .bottom, spacing: 8) {
                 if layout.isRecording {
                     AgentCancelRecordingButton {
-                        withAnimation(recordingSpring) {
-                            state.cancelRecording()
+                        if isRecording == nil {
+                            withAnimation(recordingSpring) {
+                                state.cancelRecording()
+                            }
                         }
                         onCancelRecording?()
                     }
@@ -89,8 +100,10 @@ public struct AgentField: View {
 
                 if layout.showsMicrophone {
                     AgentMicrophoneButton(isRecording: layout.isRecording) {
-                        withAnimation(recordingSpring) {
-                            state.toggleRecording()
+                        if isRecording == nil {
+                            withAnimation(recordingSpring) {
+                                state.toggleRecording()
+                            }
                         }
                         onMicrophoneTap?()
                     }
@@ -124,10 +137,24 @@ public struct AgentField: View {
         .onChange(of: isRecordingEnabled) { _, enabled in
             state.recordingEnabledChanged(to: enabled)
         }
+        .onChange(of: isRecording, initial: true) { _, newValue in
+            guard let newValue else { return }
+            withAnimation(recordingSpring) {
+                state.recordingChanged(to: newValue)
+            }
+        }
         .modifier(LiquidGlassCapsuleModifier())
     }
 
     private func send() {
+        if let isRecording {
+            if isRecording {
+                onSendRecording?()
+            } else {
+                onSubmit?(text)
+            }
+            return
+        }
         let action = withAnimation(recordingSpring) { state.send() }
         switch action {
         case .submitText: onSubmit?(text)
