@@ -116,6 +116,7 @@ private struct LayoutDemoView: View {
 
 private struct VoiceDemoView: View {
     @State private var isRecordingEnabled = true
+    @State private var localeID = Locale.current.identifier
     @FocusState private var isInputFocused: Bool
     @State private var messages: [ChatMessage] = []
 
@@ -128,18 +129,65 @@ private struct VoiceDemoView: View {
                     isInputFocused = false
                 }
                 .safeAreaInset(edge: .top) {
-                    RecordingModeToggle(isRecordingEnabled: $isRecordingEnabled)
+                    VStack(spacing: 8) {
+                        LanguagePicker(localeID: $localeID)
+                        RecordingModeToggle(isRecordingEnabled: $isRecordingEnabled)
+                    }
                 }
                 .safeAreaInset(edge: .bottom) {
-                    AgentChatField(isRecordingEnabled: isRecordingEnabled) { message in
+                    AgentChatField(
+                        isRecordingEnabled: isRecordingEnabled,
+                        locale: Locale(identifier: localeID)
+                    ) { message in
                         messages.append(ChatMessage(text: message, isUser: true))
                     }
+                    // Rebuilds the field's model and recorder so the new locale takes effect.
+                    .id(localeID)
                     .focused($isInputFocused)
                     .padding(.horizontal)
                     .padding(.bottom, 12)
                 }
         }
         .navigationTitle("Voice Recording")
+    }
+}
+
+private struct LanguagePicker: View {
+    @Binding var localeID: String
+
+    /// Locales worth exercising on a real device; the system locale always stays selectable.
+    private let testLocaleIDs = ["pt-BR", "en-US", "es-ES", "fr-FR", "de-DE", "it-IT", "ja-JP"]
+
+    private var systemLocaleID: String { Locale.current.identifier }
+
+    var body: some View {
+        Picker(selection: $localeID) {
+            Text(systemLabel).tag(systemLocaleID)
+            ForEach(testLocaleIDs, id: \.self) { id in
+                Text(Locale(identifier: id).localizedString(forIdentifier: id) ?? id)
+                    .tag(id)
+            }
+        } label: {
+            Label(headerTitle, systemImage: "globe")
+                .font(.subheadline.weight(.medium))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(.regularMaterial, in: .capsule)
+        }
+        .pickerStyle(.menu)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.horizontal)
+        .padding(.top, 8)
+    }
+
+    private var systemLabel: String {
+        let name = Locale.current.localizedString(forIdentifier: systemLocaleID) ?? systemLocaleID
+        return "System (\(name))"
+    }
+
+    private var headerTitle: String {
+        if localeID == systemLocaleID { return systemLabel }
+        return Locale(identifier: localeID).localizedString(forIdentifier: localeID) ?? localeID
     }
 }
 
