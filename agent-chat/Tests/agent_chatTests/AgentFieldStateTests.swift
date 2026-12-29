@@ -1,6 +1,6 @@
 import CoreGraphics
 import Testing
-@testable import agent_chat
+@testable import AgentChat
 
 @MainActor
 @Suite("AgentField state")

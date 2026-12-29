@@ -43,7 +43,7 @@
       ],
       "package-product-members": [
         {
-          "product-name": "agent-chat",
+          "product-name": "AgentChat",
           "build-phase": { "build-phase": "frameworks" },
         },
       ],

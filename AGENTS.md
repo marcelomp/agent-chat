@@ -1,7 +1,7 @@
 # AGENTS.md
 
 ## Repository Layout
-- `agent-chat/` — Local Swift library package (product: `agent-chat`, module: `agent_chat`).
+- `agent-chat/` — Local Swift library package (product: `AgentChat`, module: `AgentChat`).
   - `Package.swift` — Swift tools 6.4, `ApproachableConcurrency` enabled; targets `iOS 17+`, `macOS 14+`, `visionOS 1+`.
   - `Sources/agent_chat/AgentField.swift` — Pure SwiftUI chat input capsule with Liquid Glass and simulated voice recording.
   - `Sources/agent_chat/AgentFieldState.swift` — `AgentField`'s internal `@Observable` state and visibility rules; change behavior here and cover it in `AgentFieldStateTests`.
