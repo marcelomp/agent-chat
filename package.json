@@ -1,0 +1,25 @@
+{
+  "name": "agent-chat",
+  "version": "1.0.0",
+  "description": "[![Package](https://img.shields.io/badge/Package-AgentChat-blue)](agent-chat/Package.swift) [![Swift Tools](https://img.shields.io/badge/Swift%20Tools-6.4-F05138)](https://www.swift.org) [![Platforms](https://img.shields.io/badge/Platforms-iOS%2017%20%7C%20macOS%2014%20%7C%20visionOS%201%2B-0A84FF)](agent-chat/Package.swift) [![UI](https://img.shields.io/badge/UI-SwiftUI-0696D7)](#features) [![Tests](https://img.shields.io/badge/Tests-Swift%20Testing-CC2936)](#testing)",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marcelomp/agent-chat.git"
+  },
+  "keywords": [],
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/marcelomp/agent-chat/issues"
+  },
+  "homepage": "https://github.com/marcelomp/agent-chat#readme",
+  "devDependencies": {
+    "@swmansion/argent": "^0.40.0"
+  }
+}
