@@ -44,10 +44,25 @@ public enum VoiceRecorderError: LocalizedError, Sendable {
     }
 }
 
+/// Lifecycle event for a locale's speech model assets.
+public enum SpeechAssetEvent: Sendable {
+    /// Download in progress; 0...1, or `nil` while the total size is unknown.
+    case installing(locale: Locale, fractionCompleted: Double?)
+    /// Assets are ready; the locale transcribes without downloading.
+    case installed(locale: Locale)
+    /// The install failed; the next recording attempt retries and surfaces
+    /// the error through the normal start path.
+    case failed(locale: Locale)
+    /// Released to free a reserved slot; using the locale again downloads
+    /// its assets anew.
+    case released(locale: Locale)
+}
+
 @MainActor
 public final class VoiceRecorder {
     public let levels: AsyncStream<CGFloat>
     public let transcriptions: AsyncStream<String>
+    public let installations: AsyncStream<SpeechAssetEvent>
 
     public private(set) var isRecording = false
     /// True while permissions and the speech model are being prepared.
@@ -59,10 +74,16 @@ public final class VoiceRecorder {
 
     private let levelsContinuation: AsyncStream<CGFloat>.Continuation
     private let transcriptionsContinuation: AsyncStream<String>.Continuation
-    private let locale: Locale
+    private let installProgressContinuation: AsyncStream<SpeechAssetEvent>.Continuation
+    public private(set) var locale: Locale
 
     private var audioEngine: AVAudioEngine?
     private var session: (any TranscriptionSession)?
+    private var assetInstallTask: Task<Void, Never>?
+    private var reservationTask: Task<Void, Never>?
+    // Least-recently-used order of locales this recorder manages reservations
+    // for; reservations persist across launches, so this can start empty.
+    private var recentLocales: [Locale] = []
     // Changes whenever a start is superseded or cancelled.
     private var startID = 0
 
@@ -76,11 +97,108 @@ public final class VoiceRecorder {
         let (transcriptionsStream, transcriptionsContinuation) = AsyncStream.makeStream(of: String.self)
         self.transcriptions = transcriptionsStream
         self.transcriptionsContinuation = transcriptionsContinuation
+
+        let (installationsStream, installationsContinuation) = AsyncStream.makeStream(of: SpeechAssetEvent.self)
+        self.installations = installationsStream
+        self.installProgressContinuation = installationsContinuation
     }
 
     deinit {
         levelsContinuation.finish()
         transcriptionsContinuation.finish()
+        installProgressContinuation.finish()
+    }
+
+    /// Switches the transcription language while idle and pre-downloads the
+    /// matching speech assets so the next recording starts without a stall.
+    /// Download progress is reported on ``installations``. Ignored while
+    /// recording or starting — cancel or stop first.
+    public func setLocale(_ newLocale: Locale) {
+        guard !isRecording, !isStarting else { return }
+        locale = newLocale
+        assetInstallTask?.cancel()
+        assetInstallTask = Task { [newLocale, installProgressContinuation] in
+            await Self.installSpeechAssets(for: newLocale, progress: installProgressContinuation)
+        }
+        reservationTask?.cancel()
+        reservationTask = Task {
+            await manageReservations(for: newLocale)
+        }
+    }
+
+    /// Downloads the SpeechTranscriber language model ahead of time; a no-op
+    /// when the platform, locale, or feature is unavailable or assets are
+    /// already installed.
+    private nonisolated static func installSpeechAssets(
+        for locale: Locale,
+        progress continuation: AsyncStream<SpeechAssetEvent>.Continuation
+    ) async {
+        guard #available(iOS 26, macOS 26, visionOS 26, *),
+              SpeechTranscriber.isAvailable,
+              let supportedLocale = await SpeechTranscriber.supportedLocale(equivalentTo: locale)
+        else { return }
+        let transcriber = SpeechTranscriber(locale: supportedLocale, preset: .progressiveTranscription)
+        guard let request = try? await AssetInventory.assetInstallationRequest(supporting: [transcriber]) else { return }
+        let observation = request.progress.observe(\.fractionCompleted, options: [.initial]) { progress, _ in
+            let fraction = progress.totalUnitCount > 0
+                ? progress.fractionCompleted / Double(progress.totalUnitCount)
+                : nil
+            continuation.yield(.installing(locale: locale, fractionCompleted: fraction))
+        }
+        defer { observation.invalidate() }
+        do {
+            try await request.downloadAndInstall()
+            continuation.yield(.installed(locale: locale))
+        } catch is CancellationError {
+            // Superseded or torn down; the next install reports its own progress.
+        } catch {
+            // The download failed; the next recording attempt retries it and
+            // surfaces the error through the normal start path.
+            continuation.yield(.failed(locale: locale))
+        }
+    }
+
+    /// Keeps the OS's reserved-locale pool (`AssetInventory`) pointed at the
+    /// locales this recorder uses, releasing the least recently used when the
+    /// pool is full. Transparent to callers; releases are reported as
+    /// ``SpeechAssetEvent/released(locale:)`` events.
+    private func manageReservations(for activeLocale: Locale) async {
+        guard #available(iOS 26, macOS 26, visionOS 26, *) else { return }
+        var reserved = await AssetInventory.reservedLocales
+
+        func isReserved(_ locale: Locale) -> Bool {
+            reserved.contains(where: { $0.identifier == locale.identifier })
+        }
+        func noteUsage(_ locale: Locale) {
+            recentLocales.removeAll { $0.identifier == locale.identifier }
+            recentLocales.append(locale)
+        }
+
+        if isReserved(activeLocale) {
+            noteUsage(activeLocale)
+            return
+        }
+
+        // Free slots by releasing the least recently used reserved locales,
+        // never the active one. Reservations survive launches, so when the
+        // recency list is empty fall back to the pool's own order.
+        while reserved.count >= AssetInventory.maximumReservedLocales {
+            let victim = recentLocales.first(where: { isReserved($0) && $0.identifier != activeLocale.identifier })
+                ?? reserved.first(where: { $0.identifier != activeLocale.identifier })
+            guard let victim else { break }
+            if await AssetInventory.release(reservedLocale: victim) {
+                reserved.removeAll { $0.identifier == victim.identifier }
+                recentLocales.removeAll { $0.identifier == victim.identifier }
+                installProgressContinuation.yield(.released(locale: victim))
+            } else {
+                break
+            }
+        }
+
+        guard reserved.count < AssetInventory.maximumReservedLocales else { return }
+        if (try? await AssetInventory.reserve(locale: activeLocale)) == true {
+            noteUsage(activeLocale)
+        }
     }
 
     public func start() async throws {

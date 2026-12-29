@@ -1,12 +1,12 @@
-# agent-chat
+# AgentChat
 
-[![Package](https://img.shields.io/badge/Package-agent--chat-blue)](agent-chat/Package.swift)
+[![Package](https://img.shields.io/badge/Package-AgentChat-blue)](agent-chat/Package.swift)
 [![Swift Tools](https://img.shields.io/badge/Swift%20Tools-6.4-F05138)](https://www.swift.org)
 [![Platforms](https://img.shields.io/badge/Platforms-iOS%2017%20%7C%20macOS%2014%20%7C%20visionOS%201%2B-0A84FF)](agent-chat/Package.swift)
 [![UI](https://img.shields.io/badge/UI-SwiftUI-0696D7)](#features)
 [![Tests](https://img.shields.io/badge/Tests-Swift%20Testing-CC2936)](#testing)
 
-**agent-chat** is a local Swift library package that ships `AgentField`, a pure SwiftUI chat input capsule for iOS, macOS, and visionOS. It renders behind a Liquid Glass surface on OS 26+ (with a `.thinMaterial` fallback on earlier versions), grows from a single line to a stacked multiline layout, and animates into a recording state with a right-to-left waveform indicator. It also ships `AgentChatField`, a higher-level variant wired to a real microphone and on-device voice transcription, plus `VoiceRecorder` if you want to drive the audio pipeline yourself. A multiplatform demo app in `Demo/` shows both modes.
+**AgentChat** is a local Swift library package that ships `AgentField`, a pure SwiftUI chat input capsule for iOS, macOS, and visionOS. It renders behind a Liquid Glass surface on OS 26+ (with a `.thinMaterial` fallback on earlier versions), grows from a single line to a stacked multiline layout, and animates into a recording state with a right-to-left waveform indicator. It also ships `AgentChatField`, a higher-level variant wired to a real microphone and on-device voice transcription, plus `VoiceRecorder` if you want to drive the audio pipeline yourself. A multiplatform demo app in `Demo/` shows both modes.
 
 ## Features
 
@@ -55,10 +55,10 @@ dependencies: [
 
 (The GitHub repository is currently private, so fetching it requires GitHub authentication.)
 
-Then import the module — the product is `agent-chat`, the module is `agent_chat`:
+Then import the module — the product and the module are both `AgentChat`:
 
 ```swift
-import agent_chat
+import AgentChat
 ```
 
 ## Usage
@@ -69,7 +69,7 @@ You own the recording lifecycle and feed the audio level (real or simulated); th
 
 ```swift
 import SwiftUI
-import agent_chat
+import AgentChat
 
 struct ChatInput: View {
     @State private var text = ""
@@ -99,7 +99,7 @@ struct ChatInput: View {
 
 ```swift
 import SwiftUI
-import agent_chat
+import AgentChat
 
 struct VoiceInput: View {
     var body: some View {
@@ -151,7 +151,7 @@ The Demo app's `DemoTests` and `DemoUITests` targets also use Swift Testing.
 - On OS 26+, the on-device `SpeechTranscriber` path downloads the matching language model the first time it is used if it isn't installed, so the first recording in a new language may pause while it installs.
 - On the `SFSpeechRecognizer` fallback path, recognition quality depends on dictation languages installed on the device (its on-device keyboards/dictation languages); without one, recognition may rely on Apple's servers.
 - The iOS Simulator is unreliable for microphone capture and speech recognition — test voice features on a real device.
-- The demo's language picker rebuilds the field when you change locale, so the new locale takes effect immediately; picking a language the device doesn't support surfaces `VoiceRecorderError.speechRecognizerUnavailable`.
+- The demo's language picker applies the new locale immediately (and cancels any recording in flight) — no restart needed — and shows per-language speech model state (installed, downloading, installable, unsupported). `AgentChatField` pre-downloads the language's speech model in the background when the locale changes, showing a progress line above the field, so the first recording in that language starts without a stall. `VoiceRecorder` manages the OS's reserved-locale cap (`AssetInventory.maximumReservedLocales`) transparently, releasing the least recently used locale when the pool fills up and reporting releases (alongside install progress, completion, and failure) on its `installations` stream; picking a language the device doesn't support surfaces `VoiceRecorderError.speechRecognizerUnavailable`.
 
 ## Documentation
 

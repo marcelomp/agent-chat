@@ -2,6 +2,12 @@
 import Observation
 import SwiftUI
 
+/// Download progress of the active locale's speech model, for UI display.
+struct InstallProgress: Equatable {
+    let locale: Locale
+    let fractionCompleted: Double?
+}
+
 @MainActor
 @Observable
 final class AgentChatFieldModel {
@@ -9,6 +15,8 @@ final class AgentChatFieldModel {
     var audioLevel: CGFloat = 0
     private(set) var error: (any Error)?
     private(set) var isTranscribing = false
+    /// Non-`nil` while speech model assets are downloading for the locale.
+    private(set) var modelInstallation: InstallProgress?
 
     private let recorder: VoiceRecorder
     // Mirrors AgentField's recording state, which stays on if starting fails.
@@ -21,6 +29,21 @@ final class AgentChatFieldModel {
     func observeLevels() async {
         for await level in recorder.levels {
             audioLevel = level
+        }
+    }
+
+    func observeInstallations() async {
+        for await event in recorder.installations {
+            switch event {
+            case .installing(let locale, let fraction) where locale == recorder.locale:
+                modelInstallation = InstallProgress(locale: locale, fractionCompleted: fraction)
+            case .installed(let locale) where locale == recorder.locale:
+                modelInstallation = nil
+            case .failed(let locale) where locale == recorder.locale:
+                modelInstallation = nil
+            case .installing, .installed, .failed, .released:
+                break  // Event for a superseded locale, or a transparent release.
+            }
         }
     }
 
@@ -42,6 +65,15 @@ final class AgentChatFieldModel {
         isRecordingShown = false
         recorder.cancel()
         error = nil
+    }
+
+    /// Applies a new transcription locale immediately: stops any recording in
+    /// flight and pre-downloads the language's speech assets in the background.
+    func changeLocale(_ newLocale: Locale) {
+        guard newLocale != recorder.locale else { return }
+        cancelRecording()
+        modelInstallation = nil
+        recorder.setLocale(newLocale)
     }
 
     func sendRecording(onSend: @escaping (String) -> Void) {
@@ -94,6 +126,8 @@ final class AgentChatFieldModel {
 public struct AgentChatField: View {
     public var placeholder: String
     public var isRecordingEnabled: Bool
+    /// Transcription language; changing it after install applies immediately.
+    public var locale: Locale
     public var onSend: (String) -> Void
 
     @State private var model: AgentChatFieldModel
@@ -106,6 +140,7 @@ public struct AgentChatField: View {
     ) {
         self.placeholder = placeholder
         self.isRecordingEnabled = isRecordingEnabled
+        self.locale = locale
         self.onSend = onSend
         self._model = State(initialValue: AgentChatFieldModel(locale: locale))
     }
@@ -118,6 +153,11 @@ public struct AgentChatField: View {
                     settingsURL: (error as? VoiceRecorderError)?.settingsURL
                 )
                 .padding(.horizontal, 16)
+            }
+
+            if let installation = model.modelInstallation {
+                SpeechModelInstallView(installation: installation)
+                    .padding(.horizontal, 16)
             }
 
             AgentField(
@@ -143,9 +183,34 @@ public struct AgentChatField: View {
         .task {
             await model.observeLevels()
         }
+        .task {
+            await model.observeInstallations()
+        }
         .onChange(of: isRecordingEnabled) { _, isEnabled in
             if !isEnabled { model.cancelRecording() }
         }
+        .onChange(of: locale) { _, newLocale in
+            model.changeLocale(newLocale)
+        }
+    }
+}
+
+private struct SpeechModelInstallView: View {
+    let installation: InstallProgress
+
+    var body: some View {
+        let name = Locale.current.localizedString(forIdentifier: installation.locale.identifier)
+            ?? installation.locale.identifier
+        HStack(spacing: 6) {
+            ProgressView()
+            if let fraction = installation.fractionCompleted {
+                Text("Downloading \(name) speech model… \(Int((min(1, max(0, fraction)) * 100).rounded()))%")
+            } else {
+                Text("Downloading \(name) speech model…")
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(.gray)
     }
 }
 

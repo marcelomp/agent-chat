@@ -5,8 +5,9 @@
 //  Created by Marcelo Mendes Pereira on 12/28/26.
 //
 
+import Speech
 import SwiftUI
-import agent_chat
+import AgentChat
 
 private struct ChatMessage: Identifiable {
     let id = UUID()
@@ -34,7 +35,7 @@ private struct ChatMessage: Identifiable {
         ChatMessage(text: "Great! What happens when I tap send while recording?", isUser: true),
         ChatMessage(text: "It stops recording, restores the text field, and appends a voice message bubble.", isUser: false),
         ChatMessage(text: "Nice! Is the Demo app using Swift Testing?", isUser: true),
-        ChatMessage(text: "Yes, both the Demo app targets and the agent-chat Swift package use Swift Testing.", isUser: false),
+        ChatMessage(text: "Yes, both the Demo app targets and the AgentChat Swift package use Swift Testing.", isUser: false),
         ChatMessage(text: "Can I keep scrolling further down?", isUser: true),
         ChatMessage(text: "Almost at the bottom now — keep scrolling to watch the bubbles pass behind the glass bar.", isUser: false),
         ChatMessage(text: "This makes testing the scroll refraction really easy!", isUser: true),
@@ -141,8 +142,6 @@ private struct VoiceDemoView: View {
                     ) { message in
                         messages.append(ChatMessage(text: message, isUser: true))
                     }
-                    // Rebuilds the field's model and recorder so the new locale takes effect.
-                    .id(localeID)
                     .focused($isInputFocused)
                     .padding(.horizontal)
                     .padding(.bottom, 12)
@@ -154,18 +153,28 @@ private struct VoiceDemoView: View {
 
 private struct LanguagePicker: View {
     @Binding var localeID: String
+    /// Per-locale speech model state, refreshed whenever the locale changes.
+    @State private var statuses: [String: AssetInventory.Status] = [:]
 
-    /// Locales worth exercising on a real device; the system locale always stays selectable.
-    private let testLocaleIDs = ["pt-BR", "en-US", "es-ES", "fr-FR", "de-DE", "it-IT", "ja-JP"]
+    /// Extra locales to exercise on a real device; the system locale always
+    /// stays selectable and its language is filtered out of this list so it
+    /// never shows twice. Going past the OS's reserved-locale cap
+    /// (`AssetInventory.maximumReservedLocales`) is fine — `VoiceRecorder`
+    /// releases the least recently used locale to make room.
+    private static let testLocaleIDs = ["pt-BR", "en-US", "es-ES", "fr-FR", "de-DE", "it-IT", "ja-JP"]
 
     private var systemLocaleID: String { Locale.current.identifier }
 
     var body: some View {
         Picker(selection: $localeID) {
-            Text(systemLabel).tag(systemLocaleID)
-            ForEach(testLocaleIDs, id: \.self) { id in
-                Text(Locale(identifier: id).localizedString(forIdentifier: id) ?? id)
-                    .tag(id)
+            Label(systemLabel, systemImage: iconName(for: systemLocaleID))
+                .tag(systemLocaleID)
+            ForEach(Self.testLocaleIDs.filter { Locale(identifier: $0) != Locale.current }, id: \.self) { id in
+                Label(
+                    Locale(identifier: id).localizedString(forIdentifier: id) ?? id,
+                    systemImage: iconName(for: id)
+                )
+                .tag(id)
             }
         } label: {
             Label(headerTitle, systemImage: "globe")
@@ -178,6 +187,37 @@ private struct LanguagePicker: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.horizontal)
         .padding(.top, 8)
+        .task(id: localeID) {
+            await loadStatuses()
+        }
+    }
+
+    private func loadStatuses() async {
+        var loaded: [String: AssetInventory.Status] = [:]
+        for id in [systemLocaleID] + Self.testLocaleIDs where loaded[id] == nil {
+            loaded[id] = await Self.status(for: id)
+        }
+        statuses = loaded
+    }
+
+    /// Speech model state for a locale: installed, downloading, installable,
+    /// or unsupported on this device.
+    private static func status(for id: String) async -> AssetInventory.Status {
+        guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: id)) else {
+            return .unsupported
+        }
+        let transcriber = SpeechTranscriber(locale: supported, preset: .progressiveTranscription)
+        return await AssetInventory.status(forModules: [transcriber])
+    }
+
+    private func iconName(for id: String) -> String {
+        switch statuses[id] {
+        case .installed: "checkmark.circle"
+        case .downloading: "arrow.down.circle"
+        case .supported: "arrow.down.circle.dotted"
+        case .unsupported: "slash.circle"
+        case nil, .some: "circle.dashed"
+        }
     }
 
     private var systemLabel: String {
