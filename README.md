@@ -118,6 +118,20 @@ For finer control, use `VoiceRecorder` directly: observe `recorder.levels` and `
 
 ## Demo app
 
+<table>
+  <tr>
+    <td align="center"><img src="docs/media/demo-recording-ios.gif" width="280" alt="Recording animation on iOS"/><br/><sub>iOS — recording animation</sub></td>
+    <td align="center"><img src="docs/media/demo-recording-macos.gif" width="280" alt="Recording animation on macOS"/><br/><sub>macOS — recording animation</sub></td>
+  </tr>
+</table>
+
+<p>
+  <img src="docs/media/demo-layout-idle-ios.jpg" width="200" alt="iOS layout idle"/>
+  <img src="docs/media/demo-layout-recording-ios.jpg" width="200" alt="iOS layout recording"/>
+  <img src="docs/media/demo-layout-idle-macos.jpg" width="200" alt="macOS layout idle"/>
+  <img src="docs/media/demo-layout-recording-macos.jpg" width="200" alt="macOS layout recording"/>
+</p>
+
 `Demo/` is a multiplatform SwiftUI app with a menu and two screens:
 
 - **Layout Only (Simulator)** — sample chat bubbles scrolling behind the glass input bar, with `AgentField` pinned via `.safeAreaInset(edge: .bottom)` and the waveform driven by `AudioLevelSimulator`, a simulated 6-second audio-level curve. No microphone access needed.
