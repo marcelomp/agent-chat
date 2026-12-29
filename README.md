@@ -6,11 +6,11 @@
 [![UI](https://img.shields.io/badge/UI-SwiftUI-0696D7)](#features)
 [![Tests](https://img.shields.io/badge/Tests-Swift%20Testing-CC2936)](#testing)
 
+**AgentChat** is a local Swift library package that ships `AgentField`, a pure SwiftUI chat input capsule for iOS, macOS, and visionOS. It renders behind a Liquid Glass surface on OS 26+ (with a `.thinMaterial` fallback on earlier versions), grows from a single line to a stacked multiline layout, and animates into a recording state with a right-to-left waveform indicator. It also ships `AgentChatField`, a higher-level variant wired to a real microphone and on-device voice transcription, plus `VoiceRecorder` if you want to drive the audio pipeline yourself. A multiplatform demo app in `Demo/` shows both modes.
+
 | iOS — recording animation | macOS — recording animation |
 | :---: | :---: |
 | ![Recording animation on iOS](docs/media/demo-recording-ios.gif) | ![Recording animation on macOS](docs/media/demo-recording-macos.gif) |
-
-**AgentChat** is a local Swift library package that ships `AgentField`, a pure SwiftUI chat input capsule for iOS, macOS, and visionOS. It renders behind a Liquid Glass surface on OS 26+ (with a `.thinMaterial` fallback on earlier versions), grows from a single line to a stacked multiline layout, and animates into a recording state with a right-to-left waveform indicator. It also ships `AgentChatField`, a higher-level variant wired to a real microphone and on-device voice transcription, plus `VoiceRecorder` if you want to drive the audio pipeline yourself. A multiplatform demo app in `Demo/` shows both modes.
 
 ## Features
 
